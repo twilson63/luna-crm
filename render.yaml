@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: luna-noodles-crm
+    runtime: node
+    plan: starter # persistent disks are not available on the free plan
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: DATABASE_PATH
+        value: /var/data/crm.db
+    disk:
+      name: crm-data
+      mountPath: /var/data
+      sizeGB: 1

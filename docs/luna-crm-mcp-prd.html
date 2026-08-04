@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PRD — Luna Noodles Demo CRM as a Remote MCP Server</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1a1a1a; }
+  h1 { border-bottom: 3px solid #d97706; padding-bottom: .3rem; }
+  h2 { margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #fff7ed; }
+  code, pre { background: #f4f4f4; border-radius: 4px; font-family: ui-monospace, monospace; font-size: .88em; }
+  code { padding: .1em .3em; }
+  pre { padding: .8rem; overflow-x: auto; }
+  .step { border: 1px solid #ddd; border-left: 4px solid #d97706; border-radius: 4px; padding: .8rem 1rem; margin: 1rem 0; }
+  .step h3 { margin-top: 0; }
+  .chip { display: inline-block; background: #fef3c7; border: 1px solid #d97706; border-radius: 999px; padding: 0 .6em; font-size: .8rem; }
+  .warn { background: #fef2f2; border: 1px solid #dc2626; border-radius: 4px; padding: .6rem 1rem; }
+</style>
+</head>
+<body>
+<h1>PRD — Luna Noodles Demo CRM as a Remote MCP Server</h1>
+<p><span class="chip">task: luna-crm-mcp</span> <span class="chip">created 2026-08-04</span> <span class="chip">loop: full LFG</span></p>
+
+<h2>1. Core concept</h2>
+<p>A single-purpose Node.js web service that exposes a tiny CRM — clients, contacts, and opportunities for <strong>Luna Noodles</strong>, a fictional family-owned noodle food truck in Charleston, SC — <strong>exclusively through the Model Context Protocol</strong> over Streamable HTTP. No web UI, no REST API, no auth: the MCP endpoint <em>is</em> the product. Students point Claude (or any MCP client) at a public Render URL and get seven working CRM tools backed by a real SQLite database on a persistent disk.</p>
+<p><strong>What it is not:</strong> not a real CRM, not multi-tenant, not authenticated, not a place for real data. "Client" means a <em>B2B customer of Luna Noodles</em> (a brewery hosting the truck, a corporate lunch account, an event organizer) — not an end user of the service.</p>
+<p><strong>Measurable success:</strong> a student with only the README and the deployed URL can connect Claude, run <code>list_clients</code>, create an opportunity, and convert it to a customer — with data surviving a Render restart.</p>
+
+<h2>2. Key design decisions</h2>
+<table>
+<tr><th>Decision</th><th>Choice</th><th>Rationale</th></tr>
+<tr><td>MCP transport</td><td>Streamable HTTP, <strong>stateless</strong> (<code>sessionIdGenerator: undefined</code>, fresh server + transport per POST)</td><td>Many anonymous students; no per-session state; survives restarts; no session store. GET/DELETE on <code>/mcp</code> → 405.</td></tr>
+<tr><td>HTTP framework</td><td>Express</td><td>SDK docs use it; JSON body parsing built in; trivial landing/health route.</td></tr>
+<tr><td>SQLite driver</td><td><code>node:sqlite</code> (built-in <code>DatabaseSync</code>)</td><td>Zero native deps → no node-gyp on Render. Experimental in Node 22, so: pin Node version, isolate all DB access in <code>src/db.js</code> so swapping to <code>better-sqlite3</code> is a one-file change.</td></tr>
+<tr><td>DB location</td><td><code>DATABASE_PATH</code> env var; default <code>./data/crm.db</code> local, <code>/var/data/crm.db</code> on Render</td><td>Same code path locally and deployed; Render disk mounts at <code>/var/data</code>.</td></tr>
+<tr><td>Conversion semantics</td><td><code>convert_opportunity_to_customer(opportunity_id)</code>: transaction sets opportunity → <code>won</code> AND linked client → <code>customer</code>; returns both records. Non-open opportunity → descriptive tool error.</td><td>Deterministic, teachable; demonstrates a multi-table write via one tool.</td></tr>
+<tr><td>Data reset</td><td>Seed only when <code>clients</code> is empty → reset = delete DB file + restart (Render shell).</td><td>Instructor-only op; keeps demo simple.</td></tr>
+</table>
+
+<h3>2b. Plan-review amendments (binding, from plan-review gate)</h3>
+<ul>
+<li><strong>B1:</strong> <code>engines.node &gt;= 22.13</code> (node:sqlite is flag-free from 22.13.0); pin <code>NODE_VERSION=22.22.0</code> in render.yaml.</li>
+<li><strong>B2:</strong> <code>registerTool</code> <code>inputSchema</code> must be a <em>ZodRawShape</em> (plain object of Zod types), not <code>z.object()</code>. Tools declare <strong>no <code>outputSchema</code></strong>; results are a single text content block of pretty-printed JSON (SDK forbids <code>structuredContent</code> without <code>outputSchema</code>).</li>
+<li><strong>B3:</strong> the smoke script boots the server itself on an ephemeral port, waits for readiness, runs assertions, and tears it down — <code>npm test &amp;&amp; npm run smoke</code> must pass on a fresh clone with nothing pre-running.</li>
+<li><strong>B4:</strong> tests set <code>DATABASE_PATH</code> to a temp file (never the dev <code>./data/crm.db</code>).</li>
+<li>All documented curl examples include <code>Accept: application/json, text/event-stream</code> (Streamable HTTP returns 406 without it).</li>
+<li>Transport uses <code>enableJsonResponse: true</code> so responses are plain JSON, not SSE frames.</li>
+<li>Add <code>cors</code> middleware (exposing <code>mcp-session-id</code>) so browser-based MCP clients can connect → 4 direct runtime deps total (sdk, express, zod, cors).</li>
+<li>DEPLOY.md notes: a disk-backed service is single-instance and deploys become restarts. README notes: claude.ai custom connectors need a paid Claude plan; free-plan students use Claude Code or MCP Inspector.</li>
+</ul>
+
+<h2>3. Data model</h2>
+<pre>clients(id, name, status CHECK IN ('prospect','customer'), business_type, city, notes, created_at)
+contacts(id, client_id → clients, name, role, email, phone, created_at)
+opportunities(id, client_id → clients, title, description, value_usd,
+              status CHECK IN ('open','won','lost'), expected_close_date, created_at)
+-- foreign_keys ON; WAL mode; prepared statements only</pre>
+
+<h2>4. Goals</h2>
+<ol>
+<li>Seven MCP tools — <code>list_clients</code>, <code>list_contacts</code>, <code>list_opportunities</code>, <code>create_client</code>, <code>create_contact</code>, <code>create_opportunity</code>, <code>convert_opportunity_to_customer</code> — with Zod schemas and LLM-friendly descriptions.</li>
+<li>Idempotent Luna Noodles seed data (restarts never duplicate).</li>
+<li>One-click Render deploy via <code>render.yaml</code> (web service + 1&nbsp;GB disk at <code>/var/data</code>) plus documented manual steps.</li>
+<li>README that gets a student from URL → working Claude connection in under five minutes.</li>
+</ol>
+
+<h2>5. Non-goals</h2>
+<ul>
+<li>No auth/authorization/per-student tenancy (intentionally anonymous).</li>
+<li>No update/delete tools, no search/filter beyond simple lists, no pagination beyond a hard cap.</li>
+<li>No web UI or REST endpoints (plain-text <code>GET /</code> landing/health page allowed).</li>
+<li>No SSE legacy transport, no MCP resources/prompts, no OAuth.</li>
+<li>No production hardening beyond the demo guardrails below.</li>
+</ul>
+
+<h2>6. Privacy / security constraints (binding)</h2>
+<div class="warn"><strong>Public-write posture is explicit:</strong> README and <code>GET /</code> must state "public demo — anyone can read and write; do not enter real personal data."</div>
+<ul>
+<li>Zod validation on every tool input; names/titles ≤ 200 chars, notes/descriptions ≤ 2,000; <code>value_usd</code> bounded 0–10,000,000.</li>
+<li><code>express.json({ limit: '100kb' })</code>; per-table row cap ~5,000 (friendly tool error beyond); list tools capped at 200 rows.</li>
+<li>All SQL through prepared statements — enforced by single-module DB layer.</li>
+<li>No secrets anywhere; <code>render.yaml</code> env vars are non-secret.</li>
+<li>Bind <code>0.0.0.0</code> + <code>process.env.PORT</code>; DNS-rebinding protection intentionally off (public server, noted in code comment).</li>
+<li>Documented reset path for abuse cleanup (delete DB file → restart reseeds).</li>
+</ul>
+
+<h2>7. Step-by-step plan</h2>
+
+<div class="step"><h3>Step 1 — Scaffold the project</h3>
+<p><code>package.json</code> (ESM, engines ≥ 22.12, scripts start/dev/test/smoke), deps <code>@modelcontextprotocol/sdk</code>, <code>express</code>, <code>zod</code>; <code>.gitignore</code>; <code>git init</code>; layout <code>src/</code>, <code>scripts/</code>, <code>docs/</code>.</p>
+<ul><li><strong>AC:</strong> <code>npm install</code> completes, only 3 runtime deps, no native build steps; SDK import check succeeds; repo initialized; <code>data/</code> and DB files ignored.</li>
+<li><strong>Evidence:</strong> install output, package.json, <code>git status</code>.</li></ul></div>
+
+<div class="step"><h3>Step 2 — Database layer with idempotent Luna Noodles seed</h3>
+<p><code>src/db.js</code>: <code>DatabaseSync</code> at <code>DATABASE_PATH</code>, pragmas, schema, <code>seedIfEmpty()</code>; <code>src/seed-data.js</code> holds the dataset; exported query/mutation functions only.</p>
+<ul><li><strong>AC:</strong> check script run twice → identical counts (idempotency); seed has ≥ 8 clients spanning both statuses and required B2B categories, ≥ 12 contacts, ≥ 10 opportunities across open/won/lost, with second-truck and noodle-lab narrative hooks; <code>convertOpportunity()</code> transactional, rejects non-open with clear error.</li>
+<li><strong>Evidence:</strong> double-run check output; 2–3 seed rows dumped in progress log.</li>
+<li><strong>Taste:</strong> seed reads as one coherent story (owners appear in notes, real-ish Charleston geography, plausible values) — target ≥ 4/5.</li></ul></div>
+
+<div class="step"><h3>Step 3 — MCP server: register the seven tools</h3>
+<p><code>src/mcp.js</code> exports <code>createServer()</code> → fresh <code>McpServer</code> (<code>luna-noodles-crm</code>) with all seven tools via <code>registerTool</code>; Zod schemas with caps; descriptions written for an LLM audience; results as human-readable text + structured JSON.</p>
+<ul><li><strong>AC:</strong> all 7 registered; oversized/invalid input rejected with helpful message; nonexistent <code>client_id</code> → tool-level error (<code>isError: true</code>), never unhandled throw; convert returns both updated records.</li>
+<li><strong>Evidence:</strong> unit/smoke output listing 7 tools + one negative-path call per validation class.</li>
+<li><strong>Taste:</strong> descriptions specific enough that Claude picks the right tool unprompted — target ≥ 4/5.</li></ul></div>
+
+<div class="step"><h3>Step 4 — Streamable HTTP endpoint (Express, stateless)</h3>
+<p><code>src/server.js</code>: <code>POST /mcp</code> per-request server+transport, cleanup on close; <code>GET/DELETE /mcp</code> → 405 JSON-RPC error; <code>GET /</code> plain-text landing; listen <code>PORT</code> on <code>0.0.0.0</code>.</p>
+<ul><li><strong>AC:</strong> curl initialize succeeds; <code>tools/list</code> returns exactly 7; <code>list_clients</code> returns seeded data; <code>GET /mcp</code> → 405; <code>GET /</code> → landing; two parallel curl clients both succeed.</li>
+<li><strong>Evidence:</strong> curl transcripts per criterion.</li></ul></div>
+
+<div class="step"><h3>Step 5 — Demo guardrails and failure behavior</h3>
+<p>Body size limit, row caps, list caps wired end-to-end; top-level error handler (no request crashes the process); reset procedure tested locally.</p>
+<ul><li><strong>AC:</strong> &gt;100 kb POST rejected (413/400), server stays up; creates at row cap → friendly limit error; delete DB + restart → freshly seeded (counts match Step 2).</li>
+<li><strong>Evidence:</strong> oversized-request transcript + subsequent healthy request; before/after counts across reset cycle.</li></ul></div>
+
+<div class="step"><h3>Step 6 — Local validation suite</h3>
+<p><code>npm run smoke</code>: scripted JSON-RPC sequence (initialize → tools/list → list_clients → create_client → create_opportunity → convert → list_opportunities) with assertions; <code>node --test</code> for db layer; MCP Inspector usage documented.</p>
+<ul><li><strong>AC:</strong> <code>npm test</code> green; <code>npm run smoke</code> exits 0 and shows opportunity open→won and client prospect→customer; Inspector connects (manual check).</li>
+<li><strong>Evidence:</strong> full test + smoke output in progress log; Inspector confirmation note.</li>
+<li><strong>Canonical validation:</strong> <code>npm test &amp;&amp; npm run smoke</code>.</li></ul></div>
+
+<div class="step"><h3>Step 7 — Render deployment artifacts</h3>
+<p><code>render.yaml</code>: web service (node, starter plan — <strong>disks require a paid plan</strong>), <code>npm ci</code> build, <code>npm start</code>, pinned Node, <code>DATABASE_PATH=/var/data/crm.db</code>, 1 GB disk at <code>/var/data</code>, health check <code>/</code>. <code>docs/DEPLOY.md</code>: blueprint path, manual dashboard path, persistence verification, data reset via Render shell.</p>
+<ul><li><strong>AC:</strong> valid YAML matching Render blueprint schema (no invented keys); docs cover both deploy paths, disk/paid-plan caveat, persistence verification, reset. Live deploy verification is <em>user-verifiable</em> (needs the user's Render account) — exact commands listed.</li>
+<li><strong>Evidence:</strong> render.yaml contents; YAML parse check; verification checklist.</li></ul></div>
+
+<div class="step"><h3>Step 8 — Student-facing README</h3>
+<p>Luna Noodles flavor intro; public-data warning; connection instructions for Claude (web/desktop connector), Claude Code (<code>claude mcp add --transport http</code>), MCP Inspector, generic curl; tool reference table matching actual schemas; 3–4 suggested student prompts; local dev + deploy pointers.</p>
+<ul><li><strong>AC:</strong> every connection method copy-pasteable and correct; connect instructions within first screenful; demo-data warning + instructor reset present; tool table matches <code>tools/list</code> exactly.</li>
+<li><strong>Evidence:</strong> README review note; diff of tool table vs <code>tools/list</code> output.</li>
+<li><strong>Taste/originality:</strong> Luna Noodles voice without cutesy overload; prompts exercise the convert tool; no boilerplate padding — target ≥ 4/5.</li></ul></div>
+
+<h2>8. Validation commands (canonical)</h2>
+<pre>npm test                 # node --test: db layer, seed idempotency, conversion semantics
+npm run smoke            # scripted curl JSON-RPC end-to-end against a local server
+node scripts/check-db.js # (twice) idempotent seed proof
+npx @modelcontextprotocol/inspector   # manual interactive check</pre>
+
+<h2>9. LLM-as-judge rubric</h2>
+<table>
+<tr><th>Area</th><th>Judgment</th></tr>
+<tr><td>Correctness</td><td>All 7 tools behave per spec; conversion transactional; no regressions.</td></tr>
+<tr><td>Acceptance coverage</td><td>Every step criterion has evidence in the progress HTML.</td></tr>
+<tr><td>Security/privacy</td><td>Demo-guardrail list in §6 fully wired; nothing invites real personal data; no secrets in repo.</td></tr>
+<tr><td>Simplicity</td><td>Stateless SDK-canonical patterns; single-module DB layer; not over-engineered.</td></tr>
+<tr><td>Taste (≥ 4 required)</td><td>Seed narrative coherence; tool description quality; README student experience.</td></tr>
+<tr><td>Originality</td><td>≥ 4 for seed data + README (authored, not templated); ≥ 3 acceptable for server plumbing (deliberately idiomatic/boring is correct).</td></tr>
+<tr><td>Maintainability</td><td>Future contributor can swap the DB driver or add a tool in one obvious place.</td></tr>
+<tr><td>Validation</td><td><code>npm test &amp;&amp; npm run smoke</code> green on fresh clone.</td></tr>
+</table>
+
+<h2>10. Open questions / assumptions (resolved defaults)</h2>
+<ol>
+<li><strong>Render paid plan:</strong> persistent disks unavailable on free tier — assume starter plan is acceptable. Fallback: ephemeral DB reseeded per restart (noted in DEPLOY.md).</li>
+<li><strong>Live deploy in-loop:</strong> artifacts produced and locally validated here; live-URL verification needs the user's Render account — user-verifiable step with exact commands.</li>
+<li><strong>Rate limiting:</strong> deliberately omitted beyond body/row caps — classroom scale.</li>
+<li><code>node:sqlite</code> experimental status accepted; <code>better-sqlite3</code> escape hatch contained in <code>src/db.js</code>.</li>
+</ol>
+
+<h2>11. Definition of done</h2>
+<p>All eight steps pass their acceptance criteria with evidence in the progress HTML; <code>npm test &amp;&amp; npm run smoke</code> green on a fresh clone; <code>render.yaml</code> schema-valid with deploy + reset documented; README connection instructions verified against actual <code>tools/list</code> output; taste ≥ 4 on Steps 2/3/8; residual risks (public write, experimental driver, paid-plan disk) explicitly listed in the final report.</p>
+</body>
+</html>

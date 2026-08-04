@@ -1,0 +1,22 @@
+{
+  "name": "luna-noodles-crm",
+  "version": "1.0.0",
+  "description": "Headless demo CRM for Luna Noodles, exposed as a remote MCP server (Streamable HTTP). Public classroom demo — no auth, fictional data only.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "smoke": "node scripts/smoke.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "zod": "^3.25.0"
+  }
+}

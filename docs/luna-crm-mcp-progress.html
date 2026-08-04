@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Progress — Luna Noodles Demo CRM (luna-crm-mcp)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1a1a1a; }
+  h1 { border-bottom: 3px solid #0369a1; padding-bottom: .3rem; }
+  h2 { margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f0f9ff; }
+  code, pre { background: #f4f4f4; border-radius: 4px; font-family: ui-monospace, monospace; font-size: .88em; }
+  pre { padding: .8rem; overflow-x: auto; }
+  .chip { display: inline-block; border-radius: 999px; padding: 0 .6em; font-size: .8rem; border: 1px solid; }
+  .done { background: #dcfce7; border-color: #16a34a; }
+  .repair { background: #fef9c3; border-color: #ca8a04; }
+</style>
+</head>
+<body>
+<h1>Progress — luna-crm-mcp</h1>
+<p>Status: <span class="chip done">complete</span> · PRD: <a href="luna-crm-mcp-prd.html">luna-crm-mcp-prd.html</a> · Deployed URL: <em>(pending user deploy — user-verifiable step)</em></p>
+
+<h2>Step checklist</h2>
+<table>
+<tr><th>Step</th><th>Status</th><th>Evidence summary</th></tr>
+<tr><td>1 — Scaffold</td><td><span class="chip done">done</span></td><td><code>npm install</code> clean, 0 vulnerabilities, 4 direct deps (sdk 1.30.0, cors, express 4, zod 3.25), no native builds; SDK + node:sqlite import OK; git repo on <code>main</code>; <code>data/</code>+DB ignored.</td></tr>
+<tr><td>2 — DB layer + seed</td><td><span class="chip done">done</span></td><td><code>node scripts/check-db.js</code> ×2 → identical counts {clients:10, contacts:13, opportunities:12}; both client statuses, all three opp statuses; second-truck + noodle-lab + free-meal narrative hooks present in seed.</td></tr>
+<tr><td>3 — MCP tools</td><td><span class="chip done">done</span></td><td>7 tools registered (tools/list verified). Negative paths: bad client_id → isError with guidance; 300-char name → SDK validation error; double-convert → isError "already won". One repair: create_client handler bug caught and fixed pre-test.</td></tr>
+<tr><td>4 — HTTP endpoint</td><td><span class="chip done">done</span></td><td>curl initialize OK (serverInfo luna-noodles-crm); tools/call list_clients returns 10 seeded rows; GET /mcp → 405; GET / → landing text with public-data warning; two parallel curl clients both succeeded.</td></tr>
+<tr><td>5 — Guardrails</td><td><span class="chip done">done</span></td><td>150 KB POST → 413, next request healthy; malformed JSON → 400; row-cap friendly error proven in unit test (contacts filled to 5000, insert 5001 rejected, count unchanged); delete DB + restart → reseeded to identical counts.</td></tr>
+<tr><td>6 — Validation suite</td><td><span class="chip done">done (1 repair)</span></td><td><code>npm test</code>: 8/8 pass on isolated temp DB. <code>npm run smoke</code>: boots throwaway server+DB, 9 assertions incl. open→won and prospect→customer transitions, exits 0. Repair: <code>node --test test/</code> → MODULE_NOT_FOUND; fixed to <code>node --test</code> auto-discovery.</td></tr>
+<tr><td>7 — Render artifacts</td><td><span class="chip done">done</span></td><td><code>render.yaml</code> passes yaml-lint; starter plan + 1 GB disk at /var/data + NODE_VERSION 22.22.0 pin + DATABASE_PATH. DEPLOY.md: blueprint + manual paths, paid-plan caveat + free-tier fallback, persistence verification, reset via shell, single-instance/restart notes. Live deploy = user-verifiable (commands documented).</td></tr>
+<tr><td>8 — README</td><td><span class="chip done">done</span></td><td>Connect section within first screenful; Claude (paid-plan note), Claude Code, Inspector, raw curl (with Accept header); tool table hand-checked against mcp.js schemas and smoke tools/list assertion; 4 prompts incl. two exercising convert; public-data warning prominent.</td></tr>
+</table>
+
+<h2>Files</h2>
+<pre>package.json, .gitignore, render.yaml, README.md
+src/db.js          — node:sqlite layer, schema, guardrail caps, transactional convert, seedIfEmpty
+src/seed-data.js   — 10 clients / 13 contacts / 12 opportunities, Luna Noodles narrative
+src/mcp.js         — createServer(): 7 registerTool calls, ZodRawShape schemas, JSON-in-text results
+src/server.js      — Express, stateless StreamableHTTP (enableJsonResponse), cors, 100kb limit, 405s, error handler
+scripts/check-db.js, scripts/smoke.js
+test/db.test.js    — 8 tests, DATABASE_PATH isolated to temp dir
+docs/DEPLOY.md, docs/luna-crm-mcp-prd.html, docs/luna-crm-mcp-progress.html</pre>
+
+<h2>Validation runs (canonical)</h2>
+<pre>npm test  → 8 pass / 0 fail
+npm run smoke →
+  ✓ initialize
+  ✓ tools/list — 7 tools
+  ✓ list_clients — 10 seeded clients
+  ✓ create_client — #11 starts as prospect
+  ✓ create_contact — #14 linked to client #11
+  ✓ create_opportunity — #13 is open
+  ✓ convert — opportunity #13 open→won, client #11 prospect→customer
+  ✓ list_opportunities — conversion visible in listing
+  ✓ double-convert rejected with tool error
+  SMOKE PASSED
+node scripts/check-db.js ×2 → counts stable {10,13,12}
+npx yaml-lint render.yaml → ✔</pre>
+
+<h2>Reviewer findings</h2>
+<h3>Plan-review gate</h3>
+<p><strong>PASS with conditions</strong> (read-only judge, 2026-08-04). 4 blockers resolved by PRD amendment §2b: B1 engines ≥22.13 + NODE_VERSION pin; B2 ZodRawShape inputSchema, no outputSchema, JSON-in-text results; B3 self-managing smoke script; B4 test DB isolation. Non-blocking items adopted: Accept header in all curl docs, enableJsonResponse:true, cors dependency, DEPLOY.md single-instance note, README Claude-paid-plan note.</p>
+<h3>Implementation-review gate</h3>
+<p><strong>PASS conditional on one fix</strong> (read-only judge, 2026-08-04; independently re-ran npm test 8/8 + smoke 9/9 and probed a live instance). All step criteria pass; §2b amendments verified on the wire. Taste/originality: seed narrative 5/5, tool descriptions 5/5, README 5/5, plumbing 4/5 — all thresholds met. <strong>Blocker (fixed):</strong> src/server.js:30 landing page rendered a broken template literal (<code>{'{'}this-host{'}'}</code>); now uses <code>req.protocol</code>/<code>req.get('host')</code> and prints the real endpoint URL — verified via curl. <strong>Non-blocking recommendations adopted:</strong> truncation-aware list summaries ("Showing first 200 of N … no pagination") + "no pagination" in list-tool descriptions; smoke test now binds PORT=0 and parses the announced port (no collision flake); smoke stderr filtered rather than swallowed; transport/server close() calls guarded with .catch. <strong>Deferred as trivial:</strong> Folly-seed continuity nick. Validation re-run after repairs: npm test 8/8, smoke 9/9, landing page correct.</p>
+<p><strong>MCP Inspector check:</strong> not run in-loop (interactive tool); documented in README/DEPLOY and covered functionally by the smoke suite's raw Streamable HTTP calls — left as a user-verifiable manual check.</p>
+
+<h2>Handoff checkpoints</h2>
+<pre id="handoff">2026-08-04 begin — luna-crm-mcp: full LFG loop started; PRD written; awaiting plan review.
+2026-08-04 plan-approved — plan-review gate PASS with conditions; B1-B4 folded into PRD §2b.
+2026-08-04 step-1-done — scaffold: 4 deps, imports verified.
+2026-08-04 step-2-done — db layer: idempotent seed proven {10,13,12}.
+2026-08-04 step-3-done — 7 tools registered; negative paths verified (1 repair: create_client handler).
+2026-08-04 step-4-done — stateless HTTP endpoint: initialize/tools/list/405/landing/parallel all pass.
+2026-08-04 step-5-done — guardrails: 413 on oversize, reset cycle reseeds.
+2026-08-04 step-6-done — npm test 8/8 + smoke green (1 repair: node --test invocation).
+2026-08-04 step-7-done — render.yaml lints; DEPLOY.md complete; live deploy user-verifiable.
+2026-08-04 step-8-done — README complete; tool table matches schemas.
+2026-08-04 impl-review — PASS conditional; landing-page blocker fixed + 4 recommendations adopted; validation re-run green.
+2026-08-04 complete — luna-crm-mcp done; live Render deploy left to user (needs their account).</pre>
+
+<h2>Residual risks</h2>
+<ul>
+<li>Public anonymous write access — mitigated by caps/validation/reset, but abuse is possible by design.</li>
+<li><code>node:sqlite</code> is experimental (warning at boot); swap seam to better-sqlite3 contained in src/db.js.</li>
+<li>Render persistent disk requires a paid plan; free-tier fallback documented (ephemeral, reseeds each restart).</li>
+<li>Live deploy not performed in-loop (needs user's Render account) — verification commands in DEPLOY.md.</li>
+</ul>
+</body>
+</html>
